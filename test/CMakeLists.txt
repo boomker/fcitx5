@@ -29,6 +29,7 @@ set(FCITX_UTILS_TEST
     testsemver
     testenviron
     testfdstreambuf
+    testmappedbuffer
     testcoroutine)
 
 if (WIN32)
@@ -50,6 +51,7 @@ endif()
 set(testdbus_LIBS Pthread::Pthread)
 set(testeventdispatcher_LIBS Pthread::Pthread)
 set(testevent_LIBS eventlooptests)
+set(testmappedbuffer_LIBS Pthread::Pthread)
 
 if (NOT WIN32)
 list(APPEND FCITX_UTILS_TEST testcustomeventloop)
@@ -129,12 +131,33 @@ foreach(TESTCASE ${FCITX_CORE_TEST})
              COMMAND ${TESTCASE} ${${TESTCASE}_ARGS})
 endforeach()
 
+if (ENABLE_X11 OR WAYLAND_FOUND)
+    add_executable(testcandidatemenuplacement testcandidatemenuplacement.cpp)
+    target_include_directories(testcandidatemenuplacement PRIVATE ../src/ui/classic)
+    target_link_libraries(testcandidatemenuplacement Fcitx5::Utils)
+    add_test(NAME testcandidatemenuplacement COMMAND testcandidatemenuplacement)
+endif()
+
+if (ENABLE_X11 OR WAYLAND_FOUND)
+    add_executable(testcandidatemenulayout testcandidatemenulayout.cpp
+        ../src/ui/classic/candidatemenulayout.cpp)
+    target_include_directories(testcandidatemenulayout PRIVATE ../src/ui/classic)
+    target_link_libraries(testcandidatemenulayout Fcitx5::Utils ${YOGA_TARGET})
+    add_test(NAME testcandidatemenulayout COMMAND testcandidatemenulayout)
+endif()
+
 add_dependencies(testaddon dummyaddon)
 add_dependencies(testinstance copy-addon testfrontend testim)
 add_dependencies(testinputcontext copy-addon testfrontend testim)
 add_dependencies(testtempmode copy-addon testfrontend testim)
 
 if (ENABLE_KEYBOARD)
+    add_executable(testimselector testimselector.cpp)
+    target_compile_definitions(testimselector PRIVATE TEST_DATA_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(testimselector Fcitx5::Core Fcitx5::Module::TestFrontend keyboard)
+    add_dependencies(testimselector copy-addon imselector imselector.conf.in-fmt testfrontend testim)
+    add_test(NAME testimselector COMMAND testimselector)
+
     add_executable(testxkbrules testxkbrules.cpp ../src/im/keyboard/xkbrules.cpp ../src/im/keyboard/xmlparser.cpp)
     target_compile_definitions(testxkbrules PRIVATE "-D_TEST_XKBRULES")
     target_include_directories(testxkbrules PRIVATE ../src)

@@ -87,6 +87,26 @@ namespace fcitx {
 
 namespace {
 
+bool adjacentEnglishKeys(unsigned int typed, unsigned int candidate) {
+    const auto lower = [](unsigned int c) {
+        return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+    };
+    typed = lower(typed);
+    candidate = lower(candidate);
+    if (typed < 'a' || typed > 'z' || candidate < 'a' || candidate > 'z') {
+        return false;
+    }
+    constexpr std::string_view rows[] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
+    for (const auto row : rows) {
+        const auto index = row.find(static_cast<char>(typed));
+        if (index != std::string_view::npos) {
+            return (index > 0 && row[index - 1] == candidate) ||
+                   (index + 1 < row.size() && row[index + 1] == candidate);
+        }
+    }
+    return false;
+}
+
 bool checkLang(const std::string &full_lang, const std::string &lang) {
     if (full_lang.empty() || lang.empty()) {
         return false;
@@ -385,10 +405,11 @@ int SpellCustomDict::getDistance(const char *word, int utf8Len,
             continue;
         }
 
-        /* check replace error */
-        if (next_word_c == next_dict_c ||
-            (next_word_c && next_dict_c &&
-             wordCompare(next_word_c, next_dict_c))) {
+        /* check adjacent-key replacement */
+        if ((next_word_c == next_dict_c ||
+             (next_word_c && next_dict_c &&
+              wordCompare(next_word_c, next_dict_c))) &&
+            adjacentEnglishKeys(cur_word_c, cur_dict_c)) {
             if (next_word_c) {
                 dict = fcitx_utf8_get_char(dict, &cur_dict_c);
                 word = fcitx_utf8_get_char(word, &cur_word_c);

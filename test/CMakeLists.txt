@@ -107,7 +107,7 @@ foreach(TESTCASE ${FCITX_CONFIG_TEST})
 endforeach()
 
 set(testinputcontext_LIBS Fcitx5::Module::TestFrontend Fcitx5::Module::TestIM)
-set(testinstance_LIBS Fcitx5::Module::TestFrontend)
+set(testinstance_LIBS Fcitx5::Module::TestFrontend Fcitx5::Module::TestIM)
 set(testtempmode_LIBS Fcitx5::Module::TestFrontend Fcitx5::Module::TestIM)
 
 set(FCITX_CORE_TEST
@@ -190,7 +190,7 @@ add_test(NAME testunicode COMMAND testunicode)
 
 if (ENABLE_KEYBOARD)
     add_executable(testspell testspell.cpp)
-    target_link_libraries(testspell Fcitx5::Core Fcitx5::Module::TestFrontend keyboard)
+    target_link_libraries(testspell Fcitx5::Core Fcitx5::Module::Spell Fcitx5::Module::TestFrontend keyboard)
     add_dependencies(testspell copy-addon spell testui testfrontend spell_en_dict)
     add_test(NAME testspell COMMAND testspell)
 endif()

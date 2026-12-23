@@ -10,14 +10,19 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <limits>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 #include "fcitx-utils/charutils.h"
+#include "fcitx-utils/endian_p.h"
 #include "fcitx-utils/utf8.h"
+#include "radixtrie.h"
 
 namespace fcitx {
 
@@ -41,6 +46,58 @@ struct SpellDictHeader {
     uint32_t maxKeyChars;
 };
 static_assert(sizeof(SpellDictHeader) == 20);
+
+inline std::optional<SpellDictHeader>
+parseSpellDictHeader(std::span<const std::byte> bytes) noexcept {
+    static_assert(alignof(SpellDictHeader) == alignof(uint32_t));
+    if (bytes.size() < sizeof(SpellDictHeader) ||
+        (reinterpret_cast<uintptr_t>(bytes.data()) %
+         alignof(SpellDictHeader)) != 0) {
+        return std::nullopt;
+    }
+    const auto &header =
+        *reinterpret_cast<const SpellDictHeader *>(bytes.data());
+    const auto maxKeyChars = le32toh(header.maxKeyChars);
+    if (std::string_view(header.magic.data(), header.magic.size()) !=
+            kSpellDictBinMagic ||
+        maxKeyChars > kSpellWordMaxLen) {
+        return std::nullopt;
+    }
+    return SpellDictHeader{
+        .magic = header.magic,
+        .trieBytes = le32toh(header.trieBytes),
+        .stringPoolBytes = le32toh(header.stringPoolBytes),
+        .maxKeyChars = maxKeyChars,
+    };
+}
+
+// The caller owns the backing bytes for both the trie and the string pool.
+struct SpellDictView {
+    RadixTrieView trie;
+    std::string_view stringPool;
+    uint32_t maxKeyChars;
+};
+
+inline std::optional<SpellDictView>
+parseSpellDict(std::span<const std::byte> bytes) noexcept {
+    const auto header = parseSpellDictHeader(bytes);
+    if (!header) {
+        return std::nullopt;
+    }
+    const auto data = bytes.subspan(sizeof(SpellDictHeader));
+    RadixTrieView trie;
+    if (header->trieBytes > data.size() ||
+        data.size() - header->trieBytes != header->stringPoolBytes ||
+        !trie.load(data.first(header->trieBytes))) {
+        return std::nullopt;
+    }
+    const auto pool = data.subspan(header->trieBytes);
+    return SpellDictView{
+        .trie = trie,
+        .stringPool = {reinterpret_cast<const char *>(pool.data()), pool.size()},
+        .maxKeyChars = header->maxKeyChars,
+    };
+}
 
 struct SpellWordRef {
     uint32_t offset;

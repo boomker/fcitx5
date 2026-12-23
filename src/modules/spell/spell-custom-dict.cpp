@@ -15,7 +15,6 @@
 #include <functional>
 #include <limits>
 #include <memory>
-#include <optional>
 #include <queue>
 #include <stdexcept>
 #include <string>
@@ -26,7 +25,6 @@
 #include <ranges>
 #include <span>
 #include "fcitx-utils/charutils.h"
-#include "fcitx-utils/endian_p.h"
 #include "fcitx-utils/fs.h"
 #include "fcitx-utils/mappedbuffer.h"
 #include "fcitx-utils/standardpaths.h"
@@ -115,30 +113,6 @@ std::vector<std::string> candidateDictLangs(const std::string &lang) {
         candidates.push_back(lang.substr(0, pos));
     }
     return candidates;
-}
-
-std::optional<SpellDictHeader>
-parseSpellDictHeader(std::span<const std::byte> bytes) noexcept {
-    static_assert(alignof(SpellDictHeader) == alignof(uint32_t));
-    if (bytes.size() < sizeof(SpellDictHeader) ||
-        (reinterpret_cast<uintptr_t>(bytes.data()) %
-         alignof(SpellDictHeader)) != 0) {
-        return std::nullopt;
-    }
-    const auto &header =
-        *reinterpret_cast<const SpellDictHeader *>(bytes.data());
-    const auto maxKeyChars = le32toh(header.maxKeyChars);
-    if (std::string_view(header.magic.data(), header.magic.size()) !=
-            kSpellDictBinMagic ||
-        maxKeyChars > kSpellWordMaxLen) {
-        return std::nullopt;
-    }
-    return SpellDictHeader{
-        .magic = header.magic,
-        .trieBytes = le32toh(header.trieBytes),
-        .stringPoolBytes = le32toh(header.stringPoolBytes),
-        .maxKeyChars = maxKeyChars,
-    };
 }
 
 bool hasValidDictHeader(const std::string &candidate) {
@@ -745,19 +719,11 @@ void SpellCustomDict::loadDict(const std::string &lang) {
     }
 
     data_ = MappedBuffer(fd);
-    const auto span = data_.span();
-    if (const auto header = parseSpellDictHeader(span)) {
-        const auto rem = span.subspan(sizeof(SpellDictHeader));
-        if (header->trieBytes <= rem.size() &&
-            rem.size() - header->trieBytes == header->stringPoolBytes &&
-            trie_.load(rem.first(header->trieBytes))) {
-            const auto poolSpan = rem.subspan(header->trieBytes);
-            stringPool_ = std::string_view(
-                reinterpret_cast<const char *>(poolSpan.data()),
-                poolSpan.size());
-            maxKeyChars_ = header->maxKeyChars;
-            return;
-        }
+    if (const auto view = parseSpellDict(data_.span())) {
+        trie_ = view->trie;
+        stringPool_ = view->stringPool;
+        maxKeyChars_ = view->maxKeyChars;
+        return;
     }
 
     data_.reset();

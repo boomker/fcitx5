@@ -111,6 +111,7 @@ set(FCITX_UTILS_HEADERS
     element.h
     rect.h
     charutils.h
+    endian_p.h
     i18n.h
     capabilityflags.h
     textformatflags.h

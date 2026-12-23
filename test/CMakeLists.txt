@@ -188,6 +188,14 @@ add_dependencies(testunicode copy-addon unicode testui testfrontend testim)
 add_test(NAME testunicode COMMAND testunicode)
 
 
+if (TARGET spell)
+    add_executable(testspellcustom testspellcustom.cpp
+        ../src/modules/spell/spell-custom.cpp
+        ../src/modules/spell/spell-custom-dict.cpp)
+    target_link_libraries(testspellcustom Fcitx5::Core Fcitx5::Module::Spell)
+    add_test(NAME testspellcustom COMMAND testspellcustom)
+endif()
+
 if (ENABLE_KEYBOARD)
     add_executable(testspell testspell.cpp)
     target_link_libraries(testspell Fcitx5::Core Fcitx5::Module::Spell Fcitx5::Module::TestFrontend keyboard)

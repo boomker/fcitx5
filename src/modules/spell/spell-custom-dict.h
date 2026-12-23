@@ -21,7 +21,7 @@ namespace fcitx {
 
 class SpellCustomDict {
 public:
-    explicit SpellCustomDict(const std::string &lang);
+    explicit SpellCustomDict(const UnixFD &fd);
     SpellCustomDict(const SpellCustomDict &) = delete;
     SpellCustomDict &operator=(const SpellCustomDict &) = delete;
     SpellCustomDict(SpellCustomDict &&) = delete;
@@ -35,8 +35,6 @@ public:
     hint(const std::string &str, size_t limit) const;
 
 private:
-    void loadDict(const std::string &lang);
-
     MappedBuffer data_;
     RadixTrieView trie_;
     std::string_view stringPool_;

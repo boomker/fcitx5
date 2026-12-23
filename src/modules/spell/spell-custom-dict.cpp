@@ -25,7 +25,7 @@
 #include <ranges>
 #include <span>
 #include "fcitx-utils/charutils.h"
-#include "fcitx-utils/fs.h"
+#include "fcitx-utils/log.h"
 #include "fcitx-utils/mappedbuffer.h"
 #include "fcitx-utils/standardpaths.h"
 #include "fcitx-utils/stringutils.h"
@@ -115,20 +115,6 @@ std::vector<std::string> candidateDictLangs(const std::string &lang) {
     return candidates;
 }
 
-bool hasValidDictHeader(const std::string &candidate) {
-    const auto fd = StandardPaths::global().open(
-        StandardPathsType::PkgData,
-        std::format("spell/{}_dict.fscd", candidate),
-        StandardPathsMode::System);
-    if (!fd.isValid()) {
-        return false;
-    }
-    alignas(SpellDictHeader) std::array<std::byte, sizeof(SpellDictHeader)>
-        buf{};
-    const auto n = fs::safeRead(fd.fd(), buf.data(), buf.size());
-    return n >= 0 && static_cast<size_t>(n) == buf.size() &&
-           parseSpellDictHeader(buf).has_value();
-}
 
 enum class WordCase : uint8_t {
     Default,
@@ -456,13 +442,7 @@ public:
         }
     }
 
-    void run() {
-        try {
-            dfs(RadixTrieView::kRoot, 0, kInf, kInf, 0.0F);
-        } catch (const std::exception &) {
-            return;
-        }
-    }
+    void run() { dfs(RadixTrieView::kRoot, 0, kInf, kInf, 0.0F); }
 
 private:
     class KeyPathGuard {
@@ -707,46 +687,46 @@ private:
 
 } // namespace
 
-SpellCustomDict::SpellCustomDict(const std::string &lang) { loadDict(lang); }
-
-void SpellCustomDict::loadDict(const std::string &lang) {
-    const auto fd = StandardPaths::global().open(
-        StandardPathsType::PkgData, std::format("spell/{}_dict.fscd", lang),
-        StandardPathsMode::System);
-
-    if (!fd.isValid()) {
-        throw std::runtime_error("failed to open dict file");
+SpellCustomDict::SpellCustomDict(const UnixFD &fd) : data_(fd) {
+    const auto view = parseSpellDict(data_.span());
+    if (!view) {
+        throw std::runtime_error("invalid spell dictionary");
     }
-
-    data_ = MappedBuffer(fd);
-    if (const auto view = parseSpellDict(data_.span())) {
-        trie_ = view->trie;
-        stringPool_ = view->stringPool;
-        maxKeyChars_ = view->maxKeyChars;
-        return;
-    }
-
-    data_.reset();
-    trie_ = {};
-    stringPool_ = {};
-    maxKeyChars_ = 0;
-    throw std::runtime_error("failed to read dict file");
+    trie_ = view->trie;
+    stringPool_ = view->stringPool;
+    maxKeyChars_ = view->maxKeyChars;
 }
 
 std::unique_ptr<SpellCustomDict>
 SpellCustomDict::requestDict(const std::string &lang) {
     for (const auto &candidate : candidateDictLangs(lang)) {
-        try {
-            return std::make_unique<SpellCustomDict>(candidate);
-        } catch (const std::exception &) {
+        const auto path = std::format("spell/{}_dict.fscd", candidate);
+        const auto located = StandardPaths::global().locate(
+            StandardPathsType::PkgData, path, StandardPathsMode::System);
+        const auto fd = StandardPaths::global().open(
+            StandardPathsType::PkgData, path, StandardPathsMode::System);
+        if (!fd.isValid()) {
+            if (!located.empty()) {
+                FCITX_WARN() << "Failed to open " << path;
+                return nullptr;
+            }
             continue;
+        }
+        const auto warn = [&](const auto &error) {
+            FCITX_WARN() << "Failed to load " << path << ": " << error.what();
+        };
+        try {
+            return std::make_unique<SpellCustomDict>(fd);
+        } catch (const std::exception &error) {
+            warn(error);
+            return nullptr;
         }
     }
     return nullptr;
 }
 
 bool SpellCustomDict::checkDict(const std::string &lang) {
-    return std::ranges::any_of(candidateDictLangs(lang), hasValidDictHeader);
+    return requestDict(lang) != nullptr;
 }
 
 std::vector<std::pair<std::string, std::string>>
@@ -790,7 +770,12 @@ SpellCustomDict::hint(const std::string &str, size_t limit) const {
     if (maxEdit > 0) {
         FuzzyTrieSearcher searcher(trie_, wordChars, maxEdit, maxKeyChars_,
                                    collector);
-        searcher.run();
+        try {
+            searcher.run();
+        } catch (const std::runtime_error &error) {
+            FCITX_WARN() << "Spell fuzzy search failed: " << error.what();
+            return {};
+        }
     }
 
     const auto result = collector.sortedWords();

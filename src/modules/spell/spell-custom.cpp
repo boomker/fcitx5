@@ -25,11 +25,11 @@ void SpellCustom::addWord(const std::string &, const std::string &) {
 }
 
 bool SpellCustom::checkDict(const std::string &language) {
-    return SpellCustomDict::checkDict(language);
+    return loadDict(language);
 }
 
 bool SpellCustom::loadDict(const std::string &language) {
-    if (language_ == language) {
+    if (dict_ && language_ == language) {
         return true;
     }
 

@@ -44,18 +44,26 @@ bool BuiltInQuickPhraseProvider::populate(
 
 void BuiltInQuickPhraseProvider::populateAlternatives(
     const QuickPhraseBuffer &buffer,
+    const QuickPhraseSpellLookup &spell,
     const QuickPhraseAddCandidateCallbackV2 &addCandidate) {
-    // Follow only prefixes present in the dictionary. Ordered depth-first
-    // traversal keeps each key's left alternative ahead of its right one.
+    // DFS visits single substitutions from the last group to the first.
+    // Only those bounded spell branches may continue past a dictionary miss.
+    size_t spellBudget = spell.addon && buffer.userInput().size() <= 12 ? 4 : 0;
     std::string prefix;
-    const auto visit = [&](const auto &self, size_t pos) -> void {
+    const auto visit = [&](const auto &self, size_t pos, size_t changes) -> void {
         const auto first = map_.lower_bound(prefix);
-        if (first == map_.end() || !first->first.starts_with(prefix)) {
+        const bool inDictionary =
+            first != map_.end() && first->first.starts_with(prefix);
+        if (!inDictionary && (!spellBudget || changes > 1)) {
             return;
         }
         if (pos == buffer.size()) {
-            if (prefix != buffer.userInput()) {
+            if (changes && inDictionary) {
                 populate(nullptr, prefix, addCandidate);
+            }
+            if (changes == 1 && spellBudget) {
+                spell.populate(prefix, addCandidate);
+                --spellBudget;
             }
             return;
         }
@@ -63,17 +71,20 @@ void BuiltInQuickPhraseProvider::populateAlternatives(
         const auto length = prefix.size();
         if (group.empty()) {
             prefix += buffer.viewAt(pos);
-            self(self, pos + 1);
+            self(self, pos + 1, changes);
             prefix.resize(length);
         } else {
             for (char letter : group) {
                 prefix += letter;
-                self(self, pos + 1);
+                self(self, pos + 1, changes + (letter != group.front()));
                 prefix.resize(length);
+                if (!inDictionary && (!spellBudget || changes)) {
+                    break;
+                }
             }
         }
     };
-    visit(visit, 0);
+    visit(visit, 0, 0);
 }
 
 void BuiltInQuickPhraseProvider::reloadConfig() {
@@ -141,36 +152,42 @@ void BuiltInQuickPhraseProvider::load(int fd) {
 SpellQuickPhraseProvider::SpellQuickPhraseProvider(QuickPhrase *parent)
     : parent_(parent), instance_(parent_->instance()) {}
 
-bool SpellQuickPhraseProvider::populate(
-    InputContext *ic, const std::string &userInput,
-    const QuickPhraseAddCandidateCallbackV2 &addCandidate) {
-    if (!*parent_->config().enableSpell) {
-        return true;
+QuickPhraseSpellLookup SpellQuickPhraseProvider::prepare(
+    InputContext *ic, const std::string &input) {
+    // A grouped letter never changes URL punctuation, so this applies to
+    // every branch and can precede even loading the spell addon.
+    if (!*parent_->config().enableSpell ||
+        input.find_first_of(".@/+%") != std::string::npos) {
+        return {};
     }
     auto *spell = this->spell();
     if (!spell) {
-        return true;
+        return {};
     }
     std::string lang = *parent_->config().fallbackSpellLanguage;
     if (const auto *entry = instance_->inputMethodEntry(ic)) {
         if (spell->call<ISpell::checkDict>(entry->languageCode())) {
             lang = entry->languageCode();
-        } else if (!spell->call<ISpell::checkDict>(lang)) {
-            return true;
+        } else if (lang == entry->languageCode() ||
+                   !spell->call<ISpell::checkDict>(lang)) {
+            return {};
         }
     }
 
-    // Do not give spell hint if input contains url like character.
-    if (userInput.find_first_of(".@/+%") != std::string::npos) {
-        return true;
-    }
+    return {spell, std::move(lang),
+            static_cast<size_t>(instance_->globalConfig().defaultPageSize())};
+}
 
-    const auto result = spell->call<ISpell::hint>(
-        lang, userInput, instance_->globalConfig().defaultPageSize());
+void QuickPhraseSpellLookup::populate(
+    const std::string &input,
+    const QuickPhraseAddCandidateCallbackV2 &addCandidate) const {
+    if (!addon) {
+        return;
+    }
+    const auto result = addon->call<ISpell::hint>(language, input, limit);
     for (const auto &word : result) {
         addCandidate(word, word, "", QuickPhraseAction::Commit);
     }
-    return true;
 }
 
 bool CallbackQuickPhraseProvider::populate(

@@ -24,6 +24,16 @@ namespace fcitx {
 class QuickPhrase;
 class QuickPhraseBuffer;
 
+// Prepared for one panel refresh. No input context or configuration is cached.
+struct QuickPhraseSpellLookup {
+    AddonInstance *addon = nullptr;
+    std::string language;
+    size_t limit = 0;
+
+    void populate(const std::string &input,
+                  const QuickPhraseAddCandidateCallbackV2 &addCandidate) const;
+};
+
 class QuickPhraseProvider {
 public:
     virtual ~QuickPhraseProvider() = default;
@@ -35,6 +45,7 @@ public:
 class BuiltInQuickPhraseProvider : public QuickPhraseProvider {
 public:
     void populateAlternatives(const QuickPhraseBuffer &buffer,
+                              const QuickPhraseSpellLookup &spell,
                               const QuickPhraseAddCandidateCallbackV2 &addCandidate);
     bool
     populate(InputContext *ic, const std::string &userInput,
@@ -46,14 +57,12 @@ private:
     std::multimap<std::string, std::string> map_;
 };
 
-class SpellQuickPhraseProvider : public QuickPhraseProvider {
+class SpellQuickPhraseProvider {
 public:
     SpellQuickPhraseProvider(QuickPhrase *parent);
     FCITX_ADDON_DEPENDENCY_LOADER(spell, instance_->addonManager());
 
-    bool
-    populate(InputContext *ic, const std::string &userInput,
-             const QuickPhraseAddCandidateCallbackV2 &addCandidate) override;
+    QuickPhraseSpellLookup prepare(InputContext *ic, const std::string &input);
 
 private:
     QuickPhrase *parent_;

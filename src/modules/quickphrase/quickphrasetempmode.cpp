@@ -420,41 +420,27 @@ void QuickPhraseTempMode::updateUI(InputContext *inputContext) {
             };
         // Callbacks can run scripts and request AutoCommit. Only the visible
         // spelling is a command; alternatives are lookup-only.
-        auto &builtin = quickPhrase_->builtinProvider();
-        auto &spell = quickPhrase_->spellProvider();
-        if (quickPhrase_->callbackProvider().populate(inputContext, input, add) &&
-            !autoCommitSet) {
-            builtin.populate(inputContext, input, add);
-            spell.populate(inputContext, input, add);
-        }
-        // A provider may own the visible spelling without owning other
-        // branches. Finish the whole primary list before adding alternatives.
-        if (!autoCommitSet && !buffer.groups().empty()) {
-            builtin.populateAlternatives(buffer, add);
-            // Spell has no prefix iterator. Bound extra lookups independently
-            // of the number of key groups, including on long input.
-            if (input.size() <= 12) {
-                size_t remaining = 4;
-                auto alternative = input;
-                for (size_t i = buffer.size(); i > 0 && remaining; --i) {
-                    const auto &group = buffer.groups()[i - 1];
-                    if (group.empty()) continue;
-                    const auto offset = buffer.rangeAt(i - 1).first;
-                    for (size_t j = 1; j < group.size() && remaining; ++j) {
-                        alternative[offset] = group[j];
-                        spell.populate(inputContext, alternative, add);
-                        --remaining;
-                    }
-                    alternative[offset] = group.front();
-                }
-            }
-        }
+        const bool includePrimary =
+            quickPhrase_->callbackProvider().populate(inputContext, input, add);
         if (autoCommitSet) {
             if (!autoCommit.empty()) {
                 inputContext->commitString(autoCommit);
             }
             reset(inputContext);
             return;
+        }
+        // A callback may own the primary spelling without owning alternatives.
+        const bool grouped = !buffer.groups().empty();
+        if (includePrimary || grouped) {
+            auto &builtin = quickPhrase_->builtinProvider();
+            const auto spell = quickPhrase_->spellProvider().prepare(inputContext, input);
+            if (includePrimary) {
+                builtin.populate(inputContext, input, add);
+                spell.populate(input, add);
+            }
+            if (grouped) {
+                builtin.populateAlternatives(buffer, spell, add);
+            }
         }
         setSelectionKeys(selectionKeyAction);
         candidateList->setSelectionKey(selectionKeys_);

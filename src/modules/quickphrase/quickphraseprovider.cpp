@@ -41,6 +41,41 @@ bool BuiltInQuickPhraseProvider::populate(
     }
     return true;
 }
+
+void BuiltInQuickPhraseProvider::populateAlternatives(
+    const QuickPhraseBuffer &buffer,
+    const QuickPhraseAddCandidateCallbackV2 &addCandidate) {
+    // Follow only prefixes present in the dictionary. Ordered depth-first
+    // traversal keeps each key's left alternative ahead of its right one.
+    std::string prefix;
+    const auto visit = [&](const auto &self, size_t pos) -> void {
+        const auto first = map_.lower_bound(prefix);
+        if (first == map_.end() || !first->first.starts_with(prefix)) {
+            return;
+        }
+        if (pos == buffer.size()) {
+            if (prefix != buffer.userInput()) {
+                populate(nullptr, prefix, addCandidate);
+            }
+            return;
+        }
+        const auto &group = buffer.groups()[pos];
+        const auto length = prefix.size();
+        if (group.empty()) {
+            prefix += buffer.viewAt(pos);
+            self(self, pos + 1);
+            prefix.resize(length);
+        } else {
+            for (char letter : group) {
+                prefix += letter;
+                self(self, pos + 1);
+                prefix.resize(length);
+            }
+        }
+    };
+    visit(visit, 0);
+}
+
 void BuiltInQuickPhraseProvider::reloadConfig() {
 
     map_.clear();

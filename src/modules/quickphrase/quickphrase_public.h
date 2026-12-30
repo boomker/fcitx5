@@ -45,6 +45,15 @@ using QuickPhraseRestoreCallback =
 
 } // namespace fcitx
 
+/// Whether QuickPhrase currently owns key handling for this input context.
+FCITX_ADDON_DECLARE_FUNCTION(QuickPhrase, isActive, bool(InputContext *ic));
+
+/// Insert literal text or one ordered ASCII key group into an active session.
+/// Returns false when the caller should handle the input normally.
+FCITX_ADDON_DECLARE_FUNCTION(QuickPhrase, typeInput,
+                             bool(InputContext *ic, const std::string &text,
+                                  bool grouped));
+
 /// Trigger quickphrase, with following format:
 /// description_text prefix_text
 FCITX_ADDON_DECLARE_FUNCTION(QuickPhrase, trigger,

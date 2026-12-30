@@ -10,6 +10,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 #include "fcitx-utils/inputbuffer.h"
 #include "fcitx-utils/key.h"
 #include "fcitx/event.h"
@@ -21,13 +22,28 @@ namespace fcitx {
 
 class QuickPhrase;
 
+// The visible text contains the first choice. Keep alternatives aligned with
+// character positions through every insertion, deletion and cursor edit.
+class QuickPhraseBuffer : public InputBuffer {
+public:
+    void typeGroup(const std::string &letters);
+    void erase(size_t from, size_t to) override;
+    const auto &groups() const { return groups_; }
+
+protected:
+    bool typeImpl(const char *s, size_t length) override;
+
+private:
+    std::vector<std::string> groups_;
+};
+
 class QuickPhraseState {
 public:
     QuickPhraseState();
 
     void reset(InputContext *inputContext);
 
-    InputBuffer buffer_;
+    QuickPhraseBuffer buffer_;
     std::string originalBuffer_;
     QuickPhraseRestoreCallback restoreCallback_;
     bool typed_ = false;

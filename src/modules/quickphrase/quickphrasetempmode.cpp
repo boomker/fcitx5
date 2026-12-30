@@ -6,10 +6,12 @@
  */
 #include "quickphrasetempmode.h"
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include "fcitx-utils/capabilityflags.h"
 #include "fcitx-utils/i18n.h"
@@ -61,6 +63,39 @@ private:
 };
 
 } // namespace
+
+bool QuickPhraseBuffer::typeImpl(const char *s, size_t length) {
+    const auto pos = cursor();
+    if (!InputBuffer::typeImpl(s, length)) {
+        return false;
+    }
+    if (!groups_.empty()) {
+        groups_.insert(groups_.begin() + pos, cursor() - pos, std::string{});
+    }
+    return true;
+}
+
+void QuickPhraseBuffer::typeGroup(const std::string &letters) {
+    const auto pos = cursor();
+    if (letters.empty() || letters.find_first_not_of("abcdefghijklmnopqrstuvwxyz;") !=
+                               std::string::npos ||
+        !type(letters.data(), 1) || letters.size() == 1) {
+        return;
+    }
+    groups_.resize(size());
+    groups_[pos] = letters;
+}
+
+void QuickPhraseBuffer::erase(size_t from, size_t to) {
+    const auto previousSize = size();
+    InputBuffer::erase(from, to);
+    if (!groups_.empty() && size() < previousSize) {
+        groups_.erase(groups_.begin() + from, groups_.begin() + to);
+        if (std::ranges::all_of(groups_, [](const auto &g) { return g.empty(); })) {
+            groups_.clear();
+        }
+    }
+}
 
 QuickPhraseState::QuickPhraseState() { buffer_.setMaxSize(30); }
 
@@ -293,6 +328,8 @@ void QuickPhraseTempMode::trigger(InputContext *inputContext,
                                   const std::string &alt, const Key &key) {
     auto *state = property(inputContext);
     state->typed_ = false;
+    state->originalBuffer_.clear();
+    state->restoreCallback_ = nullptr;
     state->setActive(true);
     state->text_ = text;
     state->prefix_ = prefix;
@@ -351,40 +388,65 @@ void QuickPhraseTempMode::updateUI(InputContext *inputContext) {
             CursorPositionAfterPaging::ResetToFirst);
         candidateList->setPageSize(
             quickPhrase_->instance()->globalConfig().defaultPageSize());
-        QuickPhraseProvider *providers[] = {&quickPhrase_->callbackProvider(),
-                                            &quickPhrase_->builtinProvider(),
-                                            &quickPhrase_->spellProvider()};
         QuickPhraseAction selectionKeyAction =
             QuickPhraseAction::DigitSelection;
         std::string autoCommit;
         bool autoCommitSet = false;
-        for (auto *provider : providers) {
-            if (!provider->populate(
-                    inputContext, state->buffer_.userInput(),
-                    [this, &candidateList, &selectionKeyAction, &autoCommit,
-                     &autoCommitSet](
-                        const std::string &word, const std::string &aux,
-                        const std::string &comment, QuickPhraseAction action) {
-                        if (!autoCommitSet &&
-                            action == QuickPhraseAction::AutoCommit) {
-                            autoCommit = word;
-                            autoCommitSet = true;
-                        }
-                        if (autoCommitSet) {
-                            return;
-                        }
-                        if (!word.empty()) {
-                            candidateList->append<QuickPhraseCandidateWord>(
-                                this, word, aux, comment, action);
-                        } else if (action ==
-                                       QuickPhraseAction::DigitSelection ||
-                                   action ==
-                                       QuickPhraseAction::AlphaSelection ||
-                                   action == QuickPhraseAction::NoneSelection) {
-                            selectionKeyAction = action;
-                        }
-                    })) {
-                break;
+        const auto &buffer = state->buffer_;
+        const auto &input = buffer.userInput();
+        std::unordered_set<std::string> seen;
+        const QuickPhraseAddCandidateCallbackV2 add =
+            [&](const std::string &word, const std::string &aux,
+                const std::string &comment, QuickPhraseAction action) {
+                if (!autoCommitSet && action == QuickPhraseAction::AutoCommit) {
+                    autoCommit = word;
+                    autoCommitSet = true;
+                }
+                if (autoCommitSet) {
+                    return;
+                }
+                if (!word.empty()) {
+                    if (!buffer.groups().empty() &&
+                        action == QuickPhraseAction::Commit && !seen.insert(word).second) {
+                        return;
+                    }
+                    candidateList->append<QuickPhraseCandidateWord>(
+                        this, word, aux, comment, action);
+                } else if (action == QuickPhraseAction::DigitSelection ||
+                           action == QuickPhraseAction::AlphaSelection ||
+                           action == QuickPhraseAction::NoneSelection) {
+                    selectionKeyAction = action;
+                }
+            };
+        // Callbacks can run scripts and request AutoCommit. Only the visible
+        // spelling is a command; alternatives are lookup-only.
+        auto &builtin = quickPhrase_->builtinProvider();
+        auto &spell = quickPhrase_->spellProvider();
+        if (quickPhrase_->callbackProvider().populate(inputContext, input, add) &&
+            !autoCommitSet) {
+            builtin.populate(inputContext, input, add);
+            spell.populate(inputContext, input, add);
+        }
+        // A provider may own the visible spelling without owning other
+        // branches. Finish the whole primary list before adding alternatives.
+        if (!autoCommitSet && !buffer.groups().empty()) {
+            builtin.populateAlternatives(buffer, add);
+            // Spell has no prefix iterator. Bound extra lookups independently
+            // of the number of key groups, including on long input.
+            if (input.size() <= 12) {
+                size_t remaining = 4;
+                auto alternative = input;
+                for (size_t i = buffer.size(); i > 0 && remaining; --i) {
+                    const auto &group = buffer.groups()[i - 1];
+                    if (group.empty()) continue;
+                    const auto offset = buffer.rangeAt(i - 1).first;
+                    for (size_t j = 1; j < group.size() && remaining; ++j) {
+                        alternative[offset] = group[j];
+                        spell.populate(inputContext, alternative, add);
+                        --remaining;
+                    }
+                    alternative[offset] = group.front();
+                }
             }
         }
         if (autoCommitSet) {
@@ -403,6 +465,7 @@ void QuickPhraseTempMode::updateUI(InputContext *inputContext) {
     }
     Text preedit;
     const bool useClientPreedit =
+        std::string_view(inputContext->frontend()) != "androidfrontend" &&
         inputContext->capabilityFlags().test(CapabilityFlag::Preedit);
     TextFormatFlags format{useClientPreedit ? TextFormatFlag::Underline
                                             : TextFormatFlag::NoFlag};

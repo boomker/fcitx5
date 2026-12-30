@@ -22,6 +22,7 @@
 namespace fcitx {
 
 class QuickPhrase;
+class QuickPhraseBuffer;
 
 class QuickPhraseProvider {
 public:
@@ -33,6 +34,8 @@ public:
 
 class BuiltInQuickPhraseProvider : public QuickPhraseProvider {
 public:
+    void populateAlternatives(const QuickPhraseBuffer &buffer,
+                              const QuickPhraseAddCandidateCallbackV2 &addCandidate);
     bool
     populate(InputContext *ic, const std::string &userInput,
              const QuickPhraseAddCandidateCallbackV2 &addCandidate) override;

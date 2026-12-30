@@ -76,6 +76,8 @@ public:
 
     void reloadConfig() override;
 
+    bool isActive(InputContext *ic) const;
+    bool typeInput(InputContext *ic, const std::string &text, bool grouped);
     void trigger(InputContext *ic, const std::string &text,
                  const std::string &prefix, const std::string &str,
                  const std::string &alt, const Key &key);
@@ -91,6 +93,8 @@ public:
         addProviderV2(QuickPhraseProviderCallbackV2);
 
 private:
+    FCITX_ADDON_EXPORT_FUNCTION(QuickPhrase, isActive);
+    FCITX_ADDON_EXPORT_FUNCTION(QuickPhrase, typeInput);
     FCITX_ADDON_EXPORT_FUNCTION(QuickPhrase, trigger);
     FCITX_ADDON_EXPORT_FUNCTION(QuickPhrase, addProvider);
     FCITX_ADDON_EXPORT_FUNCTION(QuickPhrase, addProviderV2);

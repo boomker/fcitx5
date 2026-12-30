@@ -40,6 +40,33 @@ QuickPhrase::addProviderV2(QuickPhraseProviderCallbackV2 callback) {
     return callbackProvider_.addCallback(std::move(callback));
 }
 
+bool QuickPhrase::isActive(InputContext *inputContext) const {
+    const auto *state = tempMode_.property(inputContext);
+    return state && state->isActive();
+}
+
+bool QuickPhrase::typeInput(InputContext *ic, const std::string &text,
+                            bool grouped) {
+    auto *state = tempMode_.property(ic);
+    if (!state || !state->isActive()) {
+        return false;
+    }
+    const auto size = state->buffer_.size();
+    if (grouped) {
+        state->buffer_.typeGroup(text);
+    } else {
+        state->buffer_.type(text);
+    }
+    // Consume rejected input (e.g. at capacity) without retrying commands
+    // or letting a literal symbol escape to the application.
+    if (state->buffer_.size() == size) {
+        return true;
+    }
+    state->typed_ = true;
+    tempMode_.updateUI(ic);
+    return true;
+}
+
 void QuickPhrase::trigger(InputContext *inputContext, const std::string &text,
                           const std::string &prefix, const std::string &str,
                           const std::string &alt, const Key &key) {
